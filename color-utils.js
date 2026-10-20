@@ -29,13 +29,17 @@
     return { h, s, l };
   }
 
+  // Squared Euclidean distance between two RGB triples
+  function colorDistSq(c1, c2) {
+    const dr = c1[0] - c2[0];
+    const dg = c1[1] - c2[1];
+    const db = c1[2] - c2[2];
+    return dr * dr + dg * dg + db * db;
+  }
+
   // Euclidean distance between two RGB triples
   function colorDist(c1, c2) {
-    return Math.sqrt(
-      (c1[0] - c2[0]) ** 2 +
-      (c1[1] - c2[1]) ** 2 +
-      (c1[2] - c2[2]) ** 2
-    );
+    return Math.sqrt(colorDistSq(c1, c2));
   }
 
   /**
@@ -44,6 +48,7 @@
   function extractDominantColors(canvas, opts = {}) {
     const k = opts.k || 3;
     const bgThreshold = opts.bgThreshold || 18;
+    const bgThresholdSq = bgThreshold * bgThreshold;
     const ctx = canvas.getContext('2d');
     const w = canvas.width;
     const h = canvas.height;
@@ -83,7 +88,7 @@
       if (a < 128) continue;
       const rgb = [data[i], data[i + 1], data[i + 2]];
       allPixels.push(rgb);
-      if (colorDist(rgb, ringMean) > bgThreshold) {
+      if (colorDistSq(rgb, ringMean) > bgThresholdSq) {
         fgPixels.push(rgb);
       }
     }
@@ -101,12 +106,12 @@
     const centroids = [points[Math.floor(Math.random() * points.length)]];
     while (centroids.length < k && centroids.length < points.length) {
       const dists = points.map(p => {
-        let minDist = Infinity;
+        let minDistSq = Infinity;
         for (const c of centroids) {
-          const d = colorDist(p, c);
-          if (d < minDist) minDist = d;
+          const dSq = colorDistSq(p, c);
+          if (dSq < minDistSq) minDistSq = dSq;
         }
-        return minDist ** 2;
+        return minDistSq;
       });
 
       const totalDist = dists.reduce((a, b) => a + b, 0);
@@ -130,10 +135,10 @@
 
       for (let i = 0; i < points.length; i++) {
         const p = points[i];
-        let minDist = Infinity, bestC = 0;
+        let minDistSq = Infinity, bestC = 0;
         for (let c = 0; c < centroids.length; c++) {
-          const d = colorDist(p, centroids[c]);
-          if (d < minDist) { minDist = d; bestC = c; }
+          const dSq = colorDistSq(p, centroids[c]);
+          if (dSq < minDistSq) { minDistSq = dSq; bestC = c; }
         }
         if (assignments[i] !== bestC) { assignments[i] = bestC; moved = true; }
         sums[bestC][0] += p[0];
@@ -186,9 +191,10 @@
     // Convert to grayscale grid
     const gray = new Float32Array(w * h);
     for (let y = 0; y < h; y++) {
+      const rowOffset = y * w;
       for (let x = 0; x < w; x++) {
-        const idx = (y * w + x) * 4;
-        gray[y * w + x] = 0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2];
+        const idx = (rowOffset + x) * 4;
+        gray[rowOffset + x] = 0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2];
       }
     }
 
@@ -199,11 +205,14 @@
     let edgeCount = 0;
 
     for (let y = 1; y < h - 1; y++) {
+      const yPrev = (y - 1) * w;
+      const yCurr = y * w;
+      const yNext = (y + 1) * w;
       for (let x = 1; x < w - 1; x++) {
-        const gx = (gray[(y - 1) * w + (x + 1)] + 2 * gray[y * w + (x + 1)] + gray[(y + 1) * w + (x + 1)]) -
-                   (gray[(y - 1) * w + (x - 1)] + 2 * gray[y * w + (x - 1)] + gray[(y + 1) * w + (x - 1)]);
-        const gy = (gray[(x - 1) + (y + 1) * w] + 2 * gray[x + (y + 1) * w] + gray[(x + 1) + (y + 1) * w]) -
-                   (gray[(x - 1) + (y - 1) * w] + 2 * gray[x + (y - 1) * w] + gray[(x + 1) + (y - 1) * w]);
+        const gx = (gray[yPrev + (x + 1)] + 2 * gray[yCurr + (x + 1)] + gray[yNext + (x + 1)]) -
+                   (gray[yPrev + (x - 1)] + 2 * gray[yCurr + (x - 1)] + gray[yNext + (x - 1)]);
+        const gy = (gray[yNext + (x - 1)] + 2 * gray[yNext + x] + gray[yNext + (x + 1)]) -
+                   (gray[yPrev + (x - 1)] + 2 * gray[yPrev + x] + gray[yPrev + (x + 1)]);
         const mag = Math.sqrt(gx * gx + gy * gy);
         totalEdgeEnergy += mag;
         edgeCount++;
@@ -308,14 +317,13 @@
     const ctx = canvas.getContext('2d');
     const w = canvas.width, h = canvas.height;
     if (!w || !h) {
-      return { skinTone: 'Wheatish', undertone: 'Warm Golden', season: 'Warm Autumn', bestColors: ['#C99A3E', '#8C5E75', '#7C8F6E', '#C4667F'], avoidColors: ['#E5E5E5'] };
+      return { skinTone: 'Wheatish', undertone: 'Warm Golden', season: 'Warm Autumn', bestColors: ['#C99A3E', '#8C5E75', '#7C8F6E', '#C47F3B'], avoidColors: ['#E5E5E5'], ita: 35 };
     }
 
     const imgData = ctx.getImageData(0, 0, w, h);
     const data = imgData.data;
 
     let sumL = 0, sumA = 0, sumB = 0, count = 0;
-    let sumR = 0, sumG = 0, sumB_rgb = 0;
 
     for (let i = 0; i < data.length; i += 16) {
       const r = data[i], g = data[i + 1], b = data[i + 2], alpha = data[i + 3];
@@ -327,10 +335,12 @@
       const cr = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b;
 
       if (y >= 40 && y <= 245 && cb >= 70 && cb <= 140 && cr >= 125 && cr <= 185) {
-        sumR += r; sumG += g; sumB_rgb += b;
-        const lVal = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-        const aVal = (r - g) * 0.5;
-        const bVal = (g - b) * 0.5;
+        // CIELAB L* approximation normalized to 0..100
+        const lVal = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 2.55;
+        // CIELAB opponent chrominance approximations
+        const aVal = (r - g) * (100 / 255);
+        // Yellow-blue chrominance: positive indicates warm yellow/golden tones
+        const bVal = ((r + g) * 0.5 - b) * (100 / 255) * 1.2;
         sumL += lVal; sumA += aVal; sumB += bVal;
         count++;
       }
@@ -343,21 +353,23 @@
       for (let y = startY; y < endY; y += 2) {
         for (let x = startX; x < endX; x += 2) {
           const idx = (y * w + x) * 4;
+          if (data[idx + 3] < 128) continue;
           const r = data[idx], g = data[idx + 1], b = data[idx + 2];
-          const lVal = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-          const aVal = (r - g) * 0.5;
-          const bVal = (g - b) * 0.5;
+          const lVal = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 2.55;
+          const aVal = (r - g) * (100 / 255);
+          const bVal = ((r + g) * 0.5 - b) * (100 / 255) * 1.2;
           sumL += lVal; sumA += aVal; sumB += bVal;
           count++;
         }
       }
     }
 
-    const meanL = sumL / count;
-    const meanA = sumA / count;
-    const meanB = sumB / count;
+    const meanL = count > 0 ? sumL / count : 60;
+    const meanA = count > 0 ? sumA / count : 12;
+    const meanB = count > 0 ? sumB / count : 16;
 
-    // Individual Typology Angle (ITA°)
+    // Individual Typology Angle (ITA°): standard dermatological metric
+    // ITA = arctan((L* - 50) / b*) * 180 / PI
     const ita = Math.atan2(meanL - 50, Math.max(1, meanB)) * (180 / Math.PI);
 
     let skinTone = 'Intermediate / Wheatish';
@@ -367,8 +379,8 @@
     else skinTone = 'Deep';
 
     let undertone = 'Warm Golden';
-    if (meanB > meanA * 1.05) undertone = 'Warm Golden';
-    else if (meanA > meanB * 0.95) undertone = 'Cool Pink / Red';
+    if (meanB > meanA * 1.08) undertone = 'Warm Golden';
+    else if (meanA > meanB * 1.05) undertone = 'Cool Pink / Red';
     else undertone = 'Neutral Olive';
 
     let season = 'Warm Autumn';
@@ -396,24 +408,70 @@
     const ctx = canvas.getContext('2d');
     const w = canvas.width, h = canvas.height;
     if (!w || !h) {
-      return { bodyShape: 'Rectangle / Athletic', advice: 'Structured jackets, tailored shirts, and balanced trousers complement your frame.' };
+      return { bodyShape: 'Rectangle / Athletic', advice: 'Structured blazers, layered tops, and straight-fit trousers flatter your balanced posture.' };
     }
 
     const imgData = ctx.getImageData(0, 0, w, h);
     const data = imgData.data;
 
-    // Measure foreground widths at 25% (shoulder), 50% (waist), 75% (hip)
-    function getWidthAtY(yPct) {
-      const targetY = Math.floor(h * yPct);
-      let minX = w, maxX = 0;
-      for (let x = 0; x < w; x++) {
-        const idx = (targetY * w + x) * 4;
-        if (data[idx + 3] > 128) {
-          if (x < minX) minX = x;
-          if (x > maxX) maxX = x;
+    // Check if image has transparency (alpha channel)
+    let hasTransparency = false;
+    for (let i = 3; i < data.length; i += 32) {
+      if (data[i] < 128) { hasTransparency = true; break; }
+    }
+
+    // Estimate background color from outer border columns if opaque
+    let bgR = 245, bgG = 245, bgB = 245;
+    if (!hasTransparency) {
+      let bgSumR = 0, bgSumG = 0, bgSumB = 0, bgCount = 0;
+      const borderW = Math.max(1, Math.floor(w * 0.08));
+      for (let y = 0; y < h; y += 4) {
+        for (let x = 0; x < borderW; x += 2) {
+          const idx = (y * w + x) * 4;
+          bgSumR += data[idx]; bgSumG += data[idx + 1]; bgSumB += data[idx + 2];
+          bgCount++;
+        }
+        for (let x = w - borderW; x < w; x += 2) {
+          const idx = (y * w + x) * 4;
+          bgSumR += data[idx]; bgSumG += data[idx + 1]; bgSumB += data[idx + 2];
+          bgCount++;
         }
       }
-      return maxX > minX ? maxX - minX : w * 0.5;
+      if (bgCount > 0) {
+        bgR = bgSumR / bgCount; bgG = bgSumG / bgCount; bgB = bgSumB / bgCount;
+      }
+    }
+    const bgThreshold = 22;
+
+    // Measure foreground width at target percentage with multi-row window smoothing
+    function getWidthAtY(yPct) {
+      const targetY = Math.floor(h * yPct);
+      const halfWindow = Math.min(3, Math.floor(h * 0.02));
+      let totalWidth = 0, measuredRows = 0;
+
+      for (let y = Math.max(0, targetY - halfWindow); y <= Math.min(h - 1, targetY + halfWindow); y++) {
+        let minX = w, maxX = 0;
+        const rowOffset = y * w;
+        for (let x = 0; x < w; x++) {
+          const idx = (rowOffset + x) * 4;
+          let isFg = false;
+          if (hasTransparency) {
+            isFg = data[idx + 3] > 128;
+          } else {
+            const dr = data[idx] - bgR, dg = data[idx + 1] - bgG, db = data[idx + 2] - bgB;
+            isFg = Math.sqrt(dr * dr + dg * dg + db * db) > bgThreshold;
+          }
+          if (isFg) {
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+          }
+        }
+        if (maxX > minX && (maxX - minX) > w * 0.1) {
+          totalWidth += (maxX - minX);
+          measuredRows++;
+        }
+      }
+      return measuredRows > 0 ? (totalWidth / measuredRows) : w * 0.5;
     }
 
     const shoulderW = getWidthAtY(0.25);
@@ -430,7 +488,7 @@
     if (shoulderHipRatio > 1.15) {
       bodyShape = 'Inverted Triangle';
       advice = 'V-neck shirts, unbuttoned jackets, and relaxed chinos create a balanced silhouette.';
-    } else if (hipWaistRatio > 1.22 && shoulderWaistRatio > 1.22) {
+    } else if (hipWaistRatio > 1.18 && shoulderWaistRatio > 1.18) {
       bodyShape = 'Hourglass';
       advice = 'Tailored waistlines, wrap tops, and fitted trousers highlight your natural proportions.';
     } else if (hipW / Math.max(1, shoulderW) > 1.12) {

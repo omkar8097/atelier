@@ -1,4 +1,4 @@
-const CACHE_NAME = 'poshak-v18';
+const CACHE_NAME = 'poshak-v19';
 const SHELL_FILES = [
   './',
   './index.html',
@@ -8,6 +8,7 @@ const SHELL_FILES = [
   './csv-utils.js',
   './outfit-engine.js',
   './manifest.json',
+  './icons/logo.png',
   './icons/icon-192.png',
   './icons/icon-512.png'
 ];

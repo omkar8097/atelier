@@ -61,6 +61,14 @@ function parseCsvRows(text) {
       continue;
     }
     if (char === '\r') {
+      if (text[i + 1] === '\n') {
+        i++;
+        continue;
+      }
+      row.push(field);
+      rows.push(row);
+      row = [];
+      field = '';
       i++;
       continue;
     }
@@ -82,6 +90,16 @@ function parseCsvRows(text) {
   }
 
   return rows.filter((r) => !(r.length === 1 && r[0] === ''));
+}
+
+function sanitizeHex(val) {
+  if (!val || typeof val !== 'string') return '#5b6b8c';
+  const clean = val.trim().replace(/^#+/, '');
+  if (/^[0-9a-fA-F]{6}$/.test(clean)) return '#' + clean.toLowerCase();
+  if (/^[0-9a-fA-F]{3}$/.test(clean)) {
+    return '#' + (clean[0] + clean[0] + clean[1] + clean[1] + clean[2] + clean[2]).toLowerCase();
+  }
+  return '#5b6b8c';
 }
 
 function csvToItems(text) {
@@ -106,7 +124,6 @@ function csvToItems(text) {
     });
 
     const categoryVal = String(rawObj.category || rawObj.cat || 'Top').trim();
-    const hexVal = String(rawObj.hex || '#5b6b8c').trim();
 
     return {
       id: Number(rawObj.id) || (idx + 1),
@@ -116,7 +133,7 @@ function csvToItems(text) {
       cat: categoryVal || 'Top',
       pattern: String(rawObj.pattern || 'Solid').trim() || 'Solid',
       size: String(rawObj.size || '').trim(),
-      hex: (hexVal.startsWith('#') ? hexVal : '#' + hexVal) || '#5b6b8c',
+      hex: sanitizeHex(rawObj.hex),
       photo: String(rawObj.photo || '').trim()
     };
   });

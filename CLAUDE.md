@@ -14,29 +14,31 @@ deterministic rule-based engine.
 
 | File | Role |
 |---|---|
-| `index.html` | App shell (multi-file dev version) — loads `styles.css`, `csv-utils.js`, `outfit-engine.js`, `app.js` as separate files |
+| File | Role |
+|---|---|
+| `index.html` | App shell (multi-file dev version) — loads `styles.css`, `color-utils.js`, `csv-utils.js`, `outfit-engine.js`, `app.js` as separate files |
 | `atelier-standalone.html` | **Generated file** — same app, everything inlined into one HTML file for offline/zero-server use |
 | `styles.css` | All styling, design tokens (CSS vars), light/dark theme, logo styling & style presets (`royal`, `minimal`, `heritage`) with high-clarity light backgrounds |
-| `color-utils.js` | **100% Offline Photo Intelligence**: K-Means++ dominant color extraction, Sobel pattern detection, local category & title/description pre-fill heuristics, `analyzeSkinTone()` (ITA°), `analyzeBodyType()`, and `analyzePersonalProfile()` |
-| `app.js` | UI wiring: tabs, chips, bottom sheet, closet CRUD, photo handling, personal stylist profile management, theme toggle, lightbox, calls into `outfit-engine.js`. Consumes the outfit object only by its field names (`pick_ids`, `persona`, `harmony_score`, `mood_score`, `weather_score`, `overall_score`, `confidence`, `item_justifications`, `color_story`, `weather_fit`, `mood_fit`). |
-| `csv-utils.js` | CSV parse/serialize (RFC4180-ish), `downloadCsv()` |
-| `outfit-engine.js` | **v2, config/registry-driven.** The outfit engines: `buildRuleBasedOutfit()`, `requestAiOutfit()`, `requestAiItemFields()`, and `analyzePersonalProfileAi()` (Claude Vision multimodal personal parser). See "The outfit-reasoning engine (v2)" below before editing this file. |
-| `scripts/build-standalone.js` | Node script that regenerates `atelier-standalone.html` from the other files. Uses whitespace-tolerant regexes and throws if a source tag isn't found — see "Standalone build" below. |
+| `color-utils.js` | **100% Offline Photo Intelligence**: Squared-distance K-Means++ dominant color extraction, optimized Sobel pattern detection, local category & title/description pre-fill heuristics, normalized CIELAB $L^*$ `analyzeSkinTone()` (ITA°), multi-row boundary-contrast `analyzeBodyType()`, and `analyzePersonalProfile()` |
+| `app.js` | UI wiring: tabs, chips, bottom sheet, closet CRUD, photo handling, personal stylist profile management, theme toggle, lightbox, calls into `outfit-engine.js`. Consumes the outfit object by field names (`pick_ids`, `persona`, `harmony_score`, `mood_score`, `weather_score`, `overall_score`, `confidence`, `item_justifications`, `color_story`, `weather_fit`, `mood_fit`, `personal_fit_score`, `personal_fit_text`). |
+| `csv-utils.js` | RFC4180-compliant CSV parse/serialize with standalone CR support, hex sanitization, `downloadCsv()` |
+| `outfit-engine.js` | **v2, config/registry-driven.** The outfit engines: `buildRuleBasedOutfit()`, `requestAiOutfit()`, `requestAiItemFields()`, and `analyzePersonalProfileAi()` (Claude Vision multimodal parser). Resilient JSON extraction and clear Anthropic API error reporting. |
+| `scripts/build-standalone.js` | Node script that regenerates `atelier-standalone.html` from the source files. Uses whitespace-tolerant regexes and throws if a source tag isn't found — see "Standalone build" below. |
 | `manifest.json` | PWA manifest |
-| `sw.js` | Service worker — precaches the app shell, versioned by `CACHE_NAME` |
+| `sw.js` | Service worker — precaches app shell including `logo.png`, versioned by `CACHE_NAME` (`poshak-v19`) |
 | `icons/` | App icons and logo emblem (`logo.png`, `icon-192.png`, `icon-512.png`) featuring high-visibility 54px clear vector drawing golden hanger & kurta motif on a light background |
 | `.agents/rules/readme.md` | Standing rule: any code change must be reflected in README + this context file |
 
 ## Critical invariant: two copies of the app must stay in sync
 
 `atelier-standalone.html` is **not** hand-edited — it's built from `index.html` + `styles.css` +
-`csv-utils.js` + `outfit-engine.js` + `app.js` via:
+`color-utils.js` + `csv-utils.js` + `outfit-engine.js` + `app.js` via:
 
 ```bash
 node scripts/build-standalone.js
 ```
 
-**Whenever you edit any of those five source files, you must re-run this script afterward**,
+**Whenever you edit any of those six source files, you must re-run this script afterward**,
 or the standalone build will silently drift out of date. If Node isn't available in the
 environment, at minimum flag to the user that the standalone file needs regenerating.
 
@@ -109,7 +111,7 @@ file, understand these three layers:
    the scoring math will work with defaults, but the reasoning text quality depends on these.
 
 Both engines return the same shape, now including `engine_version` (`ENGINE_VERSION`, currently
-`'2.0.0'`) and `engine_source` (`'rules'` or `'ai'`), so `renderResult()` in `app.js` can render
+`'2.1.0'`) and `engine_source` (`'rules'` or `'ai'`), so `renderResult()` in `app.js` can render
 either identically and future code can distinguish outfits produced by different engine
 versions. **If you change the returned object's shape, update the AI prompt's JSON schema
 description in `requestAiOutfit()` *and* `renderResult()` in `app.js`, which expects those exact
@@ -122,7 +124,7 @@ what keeps AI-mode reasoning as specific as rule-based mode's.
 
 ## Service worker / cache versioning
 
-`sw.js` precaches `SHELL_FILES` under `CACHE_NAME = 'poshak-v12'`. **Bump this version string**
+`sw.js` precaches `SHELL_FILES` under `CACHE_NAME = 'poshak-v19'`. **Bump this version string**
 any time you change any precached file (HTML/CSS/JS/manifest/icons), or returning users will keep
 getting stale cached assets. The fetch handler explicitly never intercepts `api.anthropic.com`
 calls — don't add caching for that origin.

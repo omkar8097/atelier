@@ -489,6 +489,9 @@
       recentOutfitsByContext.clear();
     } catch (err) {
       console.error('Local save failed', err);
+      if (err && (err.name === 'QuotaExceededError' || err.code === 22 || err.code === 1014)) {
+        alert('Browser storage quota exceeded. Consider exporting your closet CSV and removing large photos to save changes.');
+      }
     }
   }
 
@@ -516,9 +519,17 @@
       const imported = csvToItems(ev.target.result);
       if (imported.length === 0) {
         alert('No rows found in that CSV.');
+        e.target.value = '';
         return;
       }
-      const replace = confirm(`Import ${imported.length} item(s)? OK replaces your current closet, Cancel adds them to it.`);
+      if (!confirm(`Import ${imported.length} item(s) from this CSV file into your closet?`)) {
+        e.target.value = '';
+        return;
+      }
+      let replace = false;
+      if (wardrobe.length > 0) {
+        replace = confirm(`Replace your existing closet (${wardrobe.length} items)?\n\n• OK: Replace all existing pieces with imported CSV\n• Cancel: Keep current closet and add new pieces`);
+      }
       if (replace) {
         let maxId = 0;
         imported.forEach((item) => {
@@ -573,7 +584,16 @@
   function saveUserProfile(profile) {
     try {
       localStorage.setItem(PROFILE_KEY, JSON.stringify(profile));
-    } catch (err) {}
+    } catch (err) {
+      console.error('Profile save error', err);
+      if (err && (err.name === 'QuotaExceededError' || err.code === 22 || err.code === 1014)) {
+        try {
+          // If storage quota exceeded, persist profile without huge photo data url
+          const compact = Object.assign({}, profile, { photo: '' });
+          localStorage.setItem(PROFILE_KEY, JSON.stringify(compact));
+        } catch (_) {}
+      }
+    }
     renderUserProfileCard(profile);
   }
 
@@ -668,6 +688,8 @@
         pendingProfilePhotoDataUrl = ev.target.result;
         const prev = $('#user-profile-preview');
         if (prev) prev.style.backgroundImage = `url(${pendingProfilePhotoDataUrl})`;
+        const btn = $('#analyze-profile-btn');
+        if (btn) btn.disabled = false;
         runProfileAnalysis();
       };
       reader.readAsDataURL(file);
@@ -685,8 +707,11 @@
   const initialProfile = loadUserProfile();
   if (initialProfile) {
     if (initialProfile.photo) {
+      pendingProfilePhotoDataUrl = initialProfile.photo;
       const prev = $('#user-profile-preview');
       if (prev) prev.style.backgroundImage = `url(${initialProfile.photo})`;
+      const btn = $('#analyze-profile-btn');
+      if (btn) btn.disabled = false;
     }
     renderUserProfileCard(initialProfile);
   }
@@ -731,7 +756,8 @@
       weather: selectedWeather,
       temp: $('#temp-input').value.trim(),
       mood: selectedMood,
-      occasion: $('#occasion-input').value.trim()
+      occasion: $('#occasion-input').value.trim(),
+      userProfile: loadUserProfile()
     };
 
     if (useAi) {
@@ -757,7 +783,7 @@
       renderResult(parsed, useAi);
     } catch (err) {
       resultWrap.innerHTML = `<div class="status-line err">${escapeHtml(err.message || "Couldn't get a suggestion.")} <span style="text-decoration:underline;cursor:pointer;" id="retry-btn">Try again</span></div>`;
-      const retry = document.getElementById('retry-btn');
+      const retry = $('#retry-btn');
       if (retry) retry.addEventListener('click', getOutfit);
     } finally {
       btn.disabled = false;
@@ -765,7 +791,15 @@
   }
 
   function hexToHue(hex) {
-    let r = parseInt(hex.slice(1, 3), 16) / 255, g = parseInt(hex.slice(3, 5), 16) / 255, b = parseInt(hex.slice(5, 7), 16) / 255;
+    if (!hex || typeof hex !== 'string') return 210;
+    const clean = hex.trim().replace(/^#+/, '');
+    let full = clean;
+    if (full.length === 3) full = full[0] + full[0] + full[1] + full[1] + full[2] + full[2];
+    if (full.length !== 6 || !/^[0-9a-fA-F]{6}$/.test(full)) return 210;
+    let r = parseInt(full.slice(0, 2), 16) / 255;
+    let g = parseInt(full.slice(2, 4), 16) / 255;
+    let b = parseInt(full.slice(4, 6), 16) / 255;
+    if (isNaN(r) || isNaN(g) || isNaN(b)) return 210;
     const max = Math.max(r, g, b), min = Math.min(r, g, b);
     let h = 0;
     if (max !== min) {
@@ -808,6 +842,10 @@
     const weatherScore = parsed.weather_score || 90;
     const justifications = parsed.item_justifications || {};
 
+    const userProfile = loadUserProfile();
+    const personalScore = parsed.personal_fit_score || 88;
+    const personalColor = personalScore >= 80 ? 'var(--success)' : 'var(--accent-amber)';
+
     resultWrap.innerHTML = `
       <div class="result-card">
         <span class="engine-tag">${useAi ? 'AI stylist' : "App's own rules"}</span>
@@ -840,14 +878,14 @@
           </div>
         </div>
 
-        ${loadUserProfile() ? `
+        ${userProfile ? `
         <div style="background:var(--bg-elevated);padding:10px 12px;border-radius:var(--radius);margin-top:12px;font-size:11.5px;">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
             <span style="font-weight:600;color:var(--accent-ochre);">👤 Personal Fit Match</span>
-            <span style="font-weight:700;color:var(--success);">94% Fit</span>
+            <span style="font-weight:700;color:${personalColor};">${personalScore}% Fit</span>
           </div>
           <div style="color:var(--text-dim);font-size:10.5px;line-height:1.35;">
-            Tailored for your <strong>${escapeHtml(loadUserProfile().skinTone || 'Wheatish')} (${escapeHtml(loadUserProfile().undertone || 'Warm Golden')})</strong> skin tone & <strong>${escapeHtml(loadUserProfile().bodyShape || 'Athletic')}</strong> frame.
+            ${escapeHtml(parsed.personal_fit_text || `Tailored for your ${userProfile.skinTone || 'Wheatish'} (${userProfile.undertone || 'Warm Golden'}) skin tone & ${userProfile.bodyShape || 'Athletic'} frame.`)}
           </div>
         </div>
         ` : ''}

@@ -11,18 +11,20 @@ const outfitEngineJs = fs.readFileSync(path.join(root, 'outfit-engine.js'), 'utf
 const appJs = fs.readFileSync(path.join(root, 'app.js'), 'utf8');
 
 // Replace external stylesheet link with inlined <style>
-let standalone = indexHtml.replace(
-  '<link rel="stylesheet" href="styles.css">',
-  `<style>\n${stylesCss}\n</style>`
-);
+const cssLinkRegex = /<link\s+rel=["']stylesheet["']\s+href=["']styles\.css["']\s*\/?>/i;
+if (!cssLinkRegex.test(indexHtml)) {
+  throw new Error('build-standalone: Could not find <link rel="stylesheet" href="styles.css"> tag in index.html to replace.');
+}
+let standalone = indexHtml.replace(cssLinkRegex, `<style>\n${stylesCss}\n</style>`);
 
 // Replace external script links with inlined <script> blocks
-const scriptsInlined = `<script>\n${colorUtilsJs}\n${csvUtilsJs}\n${outfitEngineJs}\n</script>\n<script>\n${appJs}\n</script>`;
+const scriptsRegex = /<script\s+src=["']color-utils\.js["']><\/script>\s*<script\s+src=["']csv-utils\.js["']><\/script>\s*<script\s+src=["']outfit-engine\.js["']><\/script>\s*<script\s+src=["']app\.js["']><\/script>/i;
+if (!scriptsRegex.test(standalone)) {
+  throw new Error('build-standalone: Could not find external <script> tags in index.html to replace.');
+}
 
-standalone = standalone.replace(
-  '<script src="color-utils.js"></script>\n<script src="csv-utils.js"></script>\n<script src="outfit-engine.js"></script>\n<script src="app.js"></script>',
-  scriptsInlined
-);
+const scriptsInlined = `<script>\n${colorUtilsJs}\n${csvUtilsJs}\n${outfitEngineJs}\n</script>\n<script>\n${appJs}\n</script>`;
+standalone = standalone.replace(scriptsRegex, scriptsInlined);
 
 fs.writeFileSync(path.join(root, 'atelier-standalone.html'), standalone, 'utf8');
 console.log('Successfully generated atelier-standalone.html');

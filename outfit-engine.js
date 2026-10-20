@@ -37,21 +37,72 @@ const ENGINE_CONFIG = {
 // ---------- color math ----------
 
 function hexToHsl(hex) {
-  let r = parseInt(hex.slice(1, 3), 16) / 255;
-  let g = parseInt(hex.slice(3, 5), 16) / 255;
-  let b = parseInt(hex.slice(5, 7), 16) / 255;
+  if (!hex || typeof hex !== 'string') return { h: 210, s: 0.3, l: 0.5 };
+  let clean = hex.trim().replace(/^#+/, '');
+  if (clean.length === 3) {
+    clean = clean[0] + clean[0] + clean[1] + clean[1] + clean[2] + clean[2];
+  }
+  if (clean.length !== 6 || !/^[0-9a-fA-F]{6}$/.test(clean)) return { h: 210, s: 0.3, l: 0.5 };
+  let r = parseInt(clean.slice(0, 2), 16) / 255;
+  let g = parseInt(clean.slice(2, 4), 16) / 255;
+  let b = parseInt(clean.slice(4, 6), 16) / 255;
+  if (isNaN(r) || isNaN(g) || isNaN(b)) return { h: 210, s: 0.3, l: 0.5 };
+
   const max = Math.max(r, g, b), min = Math.min(r, g, b);
   let h = 0, s = 0;
   const l = (max + min) / 2;
   const d = max - min;
   if (d !== 0) {
-    s = d / (1 - Math.abs(2 * l - 1));
+    const denom = 1 - Math.abs(2 * l - 1);
+    s = denom > 0 ? Math.min(1, Math.max(0, d / denom)) : 0;
     if (max === r) h = 60 * (((g - b) / d) % 6);
     else if (max === g) h = 60 * ((b - r) / d + 2);
     else h = 60 * ((r - g) / d + 4);
   }
   if (h < 0) h += 360;
   return { h, s, l };
+}
+
+// Resilient JSON extractor for AI responses that may contain preambles or markdown wrappers
+function parseJsonFromText(rawText) {
+  if (!rawText || typeof rawText !== 'string') throw new Error('Empty response from AI stylist');
+  let cleaned = rawText.trim();
+  cleaned = cleaned.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+  const firstBrace = cleaned.search(/[\{\[]/);
+  const lastBrace = Math.max(cleaned.lastIndexOf('}'), cleaned.lastIndexOf(']'));
+  if (firstBrace !== -1 && lastBrace !== -1 && lastBrace >= firstBrace) {
+    cleaned = cleaned.slice(firstBrace, lastBrace + 1);
+  }
+  return JSON.parse(cleaned);
+}
+
+// Clean error extraction from Anthropic API responses
+async function handleApiError(res) {
+  let errMsg = 'API error (' + res.status + ')';
+  try {
+    const errData = await res.json();
+    if (errData && errData.error && errData.error.message) {
+      errMsg = errData.error.message;
+    }
+  } catch (_) {}
+  throw new Error(errMsg);
+}
+
+// Base64 Data URL parser and media type normalizer
+function parseDataUrl(dataUrl) {
+  let mediaType = 'image/jpeg';
+  let base64 = dataUrl;
+  if (dataUrl && dataUrl.includes(',')) {
+    const parts = dataUrl.split(',');
+    const meta = parts[0];
+    base64 = parts[1];
+    const match = meta.match(/data:(.*?);base64/i);
+    if (match) {
+      mediaType = match[1].toLowerCase();
+      if (mediaType === 'image/jpg') mediaType = 'image/jpeg';
+    }
+  }
+  return { mediaType, base64 };
 }
 
 function circularHueDiff(h1, h2) {
@@ -398,6 +449,60 @@ function buildMoodFit(picks, hslList, mood, avgMood) {
   return `A loose interpretation of ${mood.toLowerCase()} given what's in the closet right now (${pct}% average fit)${leadClause} Adding more pieces in this mood's palette would sharpen future picks.`;
 }
 
+function calculatePersonalFit(picks, hslList, userProfile) {
+  if (!userProfile) return null;
+  const bestColors = userProfile.bestColors || [];
+  const avoidColors = userProfile.avoidColors || [];
+  if (!picks || picks.length === 0) return { score: 85, text: 'No pieces to evaluate against profile.' };
+
+  let totalMatch = 0;
+  picks.forEach((item, idx) => {
+    const hsl = hslList[idx] || hexToHsl(item.hex || '#888');
+    let itemScore = 0.76;
+
+    for (const bHex of bestColors) {
+      const bHsl = hexToHsl(bHex);
+      const diff = circularHueDiff(hsl.h, bHsl.h);
+      if (diff <= 25) { itemScore = Math.max(itemScore, 0.95); break; }
+      if (diff <= 45) { itemScore = Math.max(itemScore, 0.88); }
+    }
+
+    for (const aHex of avoidColors) {
+      const aHsl = hexToHsl(aHex);
+      const diff = circularHueDiff(hsl.h, aHsl.h);
+      if (diff <= 15) { itemScore = Math.min(itemScore, 0.45); break; }
+      if (diff <= 30) { itemScore = Math.min(itemScore, 0.60); }
+    }
+
+    if (userProfile.undertone) {
+      const isWarm = userProfile.undertone.includes('Warm');
+      const isCool = userProfile.undertone.includes('Cool');
+      const itemWarm = (hsl.h <= 70 || hsl.h >= 320);
+      if (isWarm && itemWarm) itemScore = Math.min(1.0, itemScore + 0.05);
+      if (isCool && !itemWarm && hsl.s > 0.2) itemScore = Math.min(1.0, itemScore + 0.05);
+    }
+
+    totalMatch += itemScore;
+  });
+
+  const avgFit = totalMatch / picks.length;
+  const score = Math.min(99, Math.max(40, Math.round(avgFit * 100)));
+  const skin = userProfile.skinTone || 'Wheatish';
+  const under = userProfile.undertone || 'Warm Golden';
+  const shape = userProfile.bodyShape || 'Athletic';
+
+  let text = `Tailored for your ${skin} (${under}) skin tone & ${shape} frame.`;
+  if (score >= 90) {
+    text += ` The chosen hues directly echo your ${userProfile.season || 'seasonal'} palette for high visual radiance.`;
+  } else if (score >= 75) {
+    text += ` Balanced tones harmonize cleanly with your natural undertones.`;
+  } else {
+    text += ` A bolder contrast departure from your standard seasonal palette.`;
+  }
+
+  return { score, text };
+}
+
 function buildRuleBasedOutfit(wardrobe, ctx, recentPickIds = []) {
   const { weather, mood } = ctx;
   const targetFormality = getContextFormality(ctx);
@@ -488,6 +593,7 @@ function buildRuleBasedOutfit(wardrobe, ctx, recentPickIds = []) {
     'smart-casual': 'Smart-Casual Modern Ensemble'
   };
   const persona = personaNames[targetFormality] || 'Custom Styled Ensemble';
+  const personalFit = calculatePersonalFit(picks, hslList, ctx.userProfile);
 
   return {
     engine_version: ENGINE_VERSION,
@@ -502,22 +608,28 @@ function buildRuleBasedOutfit(wardrobe, ctx, recentPickIds = []) {
     item_justifications: itemJustifications,
     color_story: buildColorStory(picks, hslList, rawHarmony),
     weather_fit: buildWeatherFit(picks, weather, weatherScore),
-    mood_fit: buildMoodFit(picks, hslList, mood, avgMood)
+    mood_fit: buildMoodFit(picks, hslList, mood, avgMood),
+    personal_fit_score: personalFit ? personalFit.score : null,
+    personal_fit_text: personalFit ? personalFit.text : null
   };
 }
 
 // ---------- AI-based outfit builder ----------
 
 async function requestAiOutfit(wardrobe, ctx, apiKey) {
-  const { weather, temp, mood, occasion } = ctx;
+  const { weather, temp, mood, occasion, userProfile } = ctx;
   const wardrobeForPrompt = wardrobe.map((i) => ({
     id: String(i.id), name: i.name, description: i.description || undefined,
     category: i.category || i.cat, pattern: i.pattern, size: i.size || undefined, hex: i.hex
   }));
 
+  const profileContext = userProfile
+    ? `, UserProfile={skinTone:"${userProfile.skinTone || ''}", undertone:"${userProfile.undertone || ''}", season:"${userProfile.season || ''}", bodyShape:"${userProfile.bodyShape || ''}", bestColors:${JSON.stringify(userProfile.bestColors || [])}, avoidColors:${JSON.stringify(userProfile.avoidColors || [])}}`
+    : '';
+
   const prompt = `You are an expert stylist for Poshak (attire & outfit stylist).
 Wardrobe: ${JSON.stringify(wardrobeForPrompt)}.
-Context: Weather=${weather}${temp ? ', Temp=' + temp + '°C' : ''}, Mood=${mood}, Occasion=${occasion || 'any'}.
+Context: Weather=${weather}${temp ? ', Temp=' + temp + '°C' : ''}, Mood=${mood}, Occasion=${occasion || 'any'}${profileContext}.
 
 Only pick from the wardrobe IDs given — never invent an item.
 
@@ -530,6 +642,7 @@ boilerplate. Concretely:
   isn't tightly unified, the two that contrast the most.
 - In weather_fit and mood_fit, cite the actual numeric sub-score you're reporting and
   point to the specific piece most responsible for it.
+- If UserProfile is provided, evaluate how the chosen colors and silhouettes complement the person in personal_fit_score (number 0-100) and personal_fit_text.
 - Vary sentence structure across items — don't reuse the same opening clause twice.
 
 Return ONLY valid JSON matching this exact structure:
@@ -547,7 +660,9 @@ Return ONLY valid JSON matching this exact structure:
   },
   "color_story": "Specific explanation of color synergy, naming pieces...",
   "weather_fit": "Specific explanation of weather suitability, naming a piece...",
-  "mood_fit": "Specific explanation of mood alignment, naming a piece..."
+  "mood_fit": "Specific explanation of mood alignment, naming a piece...",
+  "personal_fit_score": 92,
+  "personal_fit_text": "Specific fit notes for user's skin tone and body shape..."
 }`;
 
   const res = await fetch('https://api.anthropic.com/v1/messages', {
@@ -566,12 +681,12 @@ Return ONLY valid JSON matching this exact structure:
   });
 
   if (!res.ok) {
-    throw new Error('API error (' + res.status + ')');
+    await handleApiError(res);
   }
 
   const data = await res.json();
   const text = (data.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n');
-  const parsed = JSON.parse(text.replace(/```json|```/g, '').trim());
+  const parsed = parseJsonFromText(text);
   parsed.engine_version = ENGINE_VERSION;
   parsed.engine_source = 'ai';
   return parsed;
@@ -754,12 +869,12 @@ Return ONLY valid JSON matching this exact structure:
   });
 
   if (!res.ok) {
-    throw new Error('API error (' + res.status + ')');
+    await handleApiError(res);
   }
 
   const data = await res.json();
   const text = (data.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n');
-  const parsed = JSON.parse(text.replace(/```json|```/g, '').trim());
+  const parsed = parseJsonFromText(text);
   parsed.engine_version = ENGINE_VERSION;
   parsed.engine_source = 'ai';
   return parsed;
@@ -767,15 +882,7 @@ Return ONLY valid JSON matching this exact structure:
 
 async function requestAiItemFields(photoDataUrl, apiKey) {
   if (!apiKey) throw new Error('API key required for AI item parsing');
-  let mediaType = 'image/jpeg';
-  let base64 = photoDataUrl;
-  if (photoDataUrl.includes(',')) {
-    const parts = photoDataUrl.split(',');
-    const meta = parts[0];
-    base64 = parts[1];
-    const match = meta.match(/data:(.*);base64/);
-    if (match) mediaType = match[1];
-  }
+  const { mediaType, base64 } = parseDataUrl(photoDataUrl);
 
   const categoryList = [
     'Casual Shirt', 'Formal Shirt', 'T-Shirt / Polo', 'Kurta',
@@ -821,25 +928,17 @@ Return ONLY valid JSON with these exact keys:
   });
 
   if (!res.ok) {
-    throw new Error('API error (' + res.status + ')');
+    await handleApiError(res);
   }
 
   const data = await res.json();
   const text = (data.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n');
-  return JSON.parse(text.replace(/```json|```/g, '').trim());
+  return parseJsonFromText(text);
 }
 
 async function analyzePersonalProfileAi(photoDataUrl, apiKey) {
   if (!apiKey) throw new Error('API key required for AI personal profile analysis');
-  let mediaType = 'image/jpeg';
-  let base64 = photoDataUrl;
-  if (photoDataUrl.includes(',')) {
-    const parts = photoDataUrl.split(',');
-    const meta = parts[0];
-    base64 = parts[1];
-    const match = meta.match(/data:(.*);base64/);
-    if (match) mediaType = match[1];
-  }
+  const { mediaType, base64 } = parseDataUrl(photoDataUrl);
 
   const prompt = `You are a professional image consultant & personal stylist.
 Analyze the person in this photo for fashion styling.
@@ -876,10 +975,12 @@ Return ONLY valid JSON:
     })
   });
 
-  if (!res.ok) throw new Error('API error (' + res.status + ')');
+  if (!res.ok) {
+    await handleApiError(res);
+  }
   const data = await res.json();
   const text = (data.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n');
-  return JSON.parse(text.replace(/```json|```/g, '').trim());
+  return parseJsonFromText(text);
 }
 
 // Namespaced handle
