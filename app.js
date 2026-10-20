@@ -83,7 +83,9 @@
   function applyTheme(theme) {
     document.documentElement.setAttribute('data-theme', theme);
     const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', theme === 'light' ? '#FBF7EF' : '#20261F');
+    if (meta) meta.setAttribute('content', theme === 'light' ? '#F2F2F7' : '#000000');
+    const toggle = $('#theme-toggle');
+    if (toggle) toggle.checked = (theme === 'light');
   }
 
   function loadTheme() {
@@ -91,18 +93,32 @@
       const saved = localStorage.getItem(THEME_KEY);
       if (saved === 'light' || saved === 'dark') return saved;
     } catch (err) {}
-    return window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+    return (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) ? 'light' : 'dark';
   }
 
   let currentTheme = loadTheme();
   applyTheme(currentTheme);
 
-  $('#theme-toggle').checked = currentTheme === 'light';
-  $('#theme-toggle').addEventListener('change', (e) => {
-    currentTheme = e.target.checked ? 'light' : 'dark';
-    try { localStorage.setItem(THEME_KEY, currentTheme); } catch (err) {}
-    applyTheme(currentTheme);
-  });
+  const themeToggle = $('#theme-toggle');
+  if (themeToggle) {
+    themeToggle.checked = currentTheme === 'light';
+    themeToggle.addEventListener('change', (e) => {
+      currentTheme = e.target.checked ? 'light' : 'dark';
+      try { localStorage.setItem(THEME_KEY, currentTheme); } catch (err) {}
+      applyTheme(currentTheme);
+    });
+  }
+
+  if (typeof window !== 'undefined' && window.matchMedia) {
+    window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', (e) => {
+      try {
+        if (!localStorage.getItem(THEME_KEY)) {
+          currentTheme = e.matches ? 'light' : 'dark';
+          applyTheme(currentTheme);
+        }
+      } catch (_) {}
+    });
+  }
 
   // ---------- logo style preset ----------
   function applyLogoStyle(style) {
