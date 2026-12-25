@@ -3,6 +3,9 @@
   const MOOD_OPTIONS = ['Confident', 'Relaxed', 'Energetic', 'Cozy', 'Professional', 'Romantic', 'Adventurous', 'Low-key'];
   const CSV_KEY = 'poshak_csv';
   const API_KEY_STORAGE = 'poshak_api_key';
+  const GEMINI_API_KEY_STORAGE = 'poshak_gemini_api_key';
+  const AI_PROVIDER_KEY = 'poshak_ai_provider';
+  const GEMINI_MODEL_KEY = 'poshak_gemini_model';
   const THEME_KEY = 'poshak_theme';
   const LOGO_STYLE_KEY = 'poshak_logo_style';
 
@@ -272,15 +275,16 @@
     autofillBtn.addEventListener('click', async () => {
       if (!pendingPhotoDataUrl) return;
       const status = $('#autofill-status');
-      const apiKey = loadApiKey();
+      const aiConfig = getActiveAiConfig();
+      const providerLabel = getProviderLabel(aiConfig.provider);
 
       status.textContent = 'Analyzing photo...';
       autofillBtn.disabled = true;
 
       try {
-        if (apiKey && navigator.onLine) {
-          status.textContent = 'Consulting AI vision for item details...';
-          const fields = await requestAiItemFields(pendingPhotoDataUrl, apiKey);
+        if (aiConfig.apiKey && navigator.onLine) {
+          status.textContent = `Consulting ${providerLabel} Vision for item details...`;
+          const fields = await requestAiItemFields(pendingPhotoDataUrl, aiConfig);
           if (fields.name) $('#item-name').value = fields.name;
           if (fields.description) $('#item-desc').value = fields.description;
           if (fields.category) {
@@ -289,7 +293,7 @@
           }
           if (fields.pattern) $('#item-pattern').value = fields.pattern;
           if (fields.size_guess) $('#item-size').value = fields.size_guess;
-          status.textContent = '✨ Fields refined via AI Vision.';
+          status.textContent = `✨ Fields refined via ${providerLabel} Vision.`;
         } else {
           // 100% offline auto-fill
           const img = new Image();
@@ -569,16 +573,116 @@
     reader.readAsText(file, 'UTF-8');
   });
 
-  // ---------- settings / API key ----------
+  // ---------- settings / AI provider & API keys ----------
   function loadApiKey() {
     try { return localStorage.getItem(API_KEY_STORAGE) || ''; }
     catch (err) { return ''; }
   }
+
+  function loadGeminiApiKey() {
+    try { return localStorage.getItem(GEMINI_API_KEY_STORAGE) || ''; }
+    catch (err) { return ''; }
+  }
+
+  function loadGeminiModel() {
+    try { return localStorage.getItem(GEMINI_MODEL_KEY) || 'gemini-helium'; }
+    catch (err) { return 'gemini-helium'; }
+  }
+
+  function loadAiProvider() {
+    try {
+      const saved = localStorage.getItem(AI_PROVIDER_KEY);
+      if (saved === 'gemini' || saved === 'anthropic') return saved;
+    } catch (err) {}
+    if (loadGeminiApiKey()) return 'gemini';
+    if (loadApiKey()) return 'anthropic';
+    return 'gemini';
+  }
+
+  function getProviderLabel(provider) {
+    return provider === 'anthropic' ? 'Claude' : 'Gemini';
+  }
+
+  function getActiveAiConfig() {
+    const provider = loadAiProvider();
+    if (provider === 'gemini') {
+      return { provider: 'gemini', apiKey: loadGeminiApiKey(), model: loadGeminiModel() };
+    }
+    return { provider: 'anthropic', apiKey: loadApiKey() };
+  }
+
+  function syncAiSubtitles() {
+    const providerLabel = getProviderLabel(loadAiProvider());
+    const aiToggle = $('#ai-toggle');
+    const aiSub = $('#ai-sub');
+    if (aiSub && aiToggle) {
+      aiSub.textContent = aiToggle.checked
+        ? `Calls ${providerLabel} for the pick`
+        : "Uses the app's own styling rules";
+    }
+    const aiReviewToggleEl = $('#ai-review-toggle');
+    const aiReviewSub = $('#ai-review-sub');
+    if (aiReviewSub && aiReviewToggleEl) {
+      aiReviewSub.textContent = aiReviewToggleEl.checked
+        ? `Analyzes wardrobe via ${providerLabel} AI`
+        : 'Uses built-in closet analysis rules';
+    }
+  }
+
+  function applyAiProviderUI(provider) {
+    const active = provider === 'anthropic' ? 'anthropic' : 'gemini';
+    document.querySelectorAll('.provider-chip').forEach((c) => {
+      c.classList.toggle('sel', c.dataset.provider === active);
+    });
+    const geminiGroup = $('#gemini-settings-group');
+    const anthropicGroup = $('#anthropic-settings-group');
+    if (geminiGroup) geminiGroup.style.display = active === 'gemini' ? 'block' : 'none';
+    if (anthropicGroup) anthropicGroup.style.display = active === 'anthropic' ? 'block' : 'none';
+    syncAiSubtitles();
+  }
+
   $('#api-key-input').value = loadApiKey();
+  const geminiKeyInput = $('#gemini-key-input');
+  if (geminiKeyInput) geminiKeyInput.value = loadGeminiApiKey();
+  const geminiModelSelect = $('#gemini-model-select');
+  if (geminiModelSelect) geminiModelSelect.value = loadGeminiModel();
+  applyAiProviderUI(loadAiProvider());
+
+  const providerChips = $('#ai-provider-chips');
+  if (providerChips) {
+    providerChips.addEventListener('click', (e) => {
+      const btn = e.target.closest('.provider-chip');
+      if (!btn) return;
+      const provider = btn.dataset.provider === 'anthropic' ? 'anthropic' : 'gemini';
+      try { localStorage.setItem(AI_PROVIDER_KEY, provider); } catch (err) {}
+      applyAiProviderUI(provider);
+    });
+  }
+
+  const saveGeminiKeyBtn = $('#save-gemini-key-btn');
+  if (saveGeminiKeyBtn) {
+    saveGeminiKeyBtn.addEventListener('click', () => {
+      const statusEl = $('#gemini-key-status');
+      try {
+        localStorage.setItem(GEMINI_API_KEY_STORAGE, $('#gemini-key-input').value.trim());
+        localStorage.setItem(GEMINI_MODEL_KEY, $('#gemini-model-select').value);
+        localStorage.setItem(AI_PROVIDER_KEY, 'gemini');
+        applyAiProviderUI('gemini');
+        if (statusEl) {
+          statusEl.textContent = 'Gemini settings saved.';
+          setTimeout(() => { statusEl.textContent = ''; }, 2000);
+        }
+      } catch (err) {
+        if (statusEl) statusEl.textContent = 'Could not save Gemini settings on this device.';
+      }
+    });
+  }
 
   $('#save-key-btn').addEventListener('click', () => {
     try {
       localStorage.setItem(API_KEY_STORAGE, $('#api-key-input').value.trim());
+      localStorage.setItem(AI_PROVIDER_KEY, 'anthropic');
+      applyAiProviderUI('anthropic');
       $('#key-status').textContent = 'Saved.';
       setTimeout(() => { $('#key-status').textContent = ''; }, 2000);
     } catch (err) {
@@ -639,16 +743,19 @@
     if (!pendingProfilePhotoDataUrl) return;
     const status = $('#profile-status');
     const btn = $('#analyze-profile-btn');
-    const apiKey = loadApiKey();
+    const aiConfig = getActiveAiConfig();
+    const providerLabel = getProviderLabel(aiConfig.provider);
+    let usedAi = false;
     if (btn) btn.disabled = true;
 
     status.textContent = 'Analyzing skin tone & body silhouette...';
 
     try {
       let profile;
-      if (apiKey && navigator.onLine) {
-        status.textContent = 'Consulting AI Vision for personal profile analysis...';
-        const aiData = await analyzePersonalProfileAi(pendingProfilePhotoDataUrl, apiKey);
+      if (aiConfig.apiKey && navigator.onLine) {
+        usedAi = true;
+        status.textContent = `Consulting ${providerLabel} Vision for personal profile analysis...`;
+        const aiData = await analyzePersonalProfileAi(pendingProfilePhotoDataUrl, aiConfig);
         profile = {
           skinTone: aiData.skin_tone,
           undertone: aiData.undertone,
@@ -683,7 +790,9 @@
       if (profile) {
         profile.photo = pendingProfilePhotoDataUrl;
         saveUserProfile(profile);
-        status.textContent = '✨ Profile analyzed & saved 100% locally.';
+        status.textContent = usedAi
+          ? `✨ Profile analyzed via ${providerLabel} Vision & saved locally.`
+          : '✨ Profile analyzed & saved 100% locally.';
       } else {
         status.textContent = 'Could not process image metrics.';
       }
@@ -755,11 +864,7 @@
   });
 
   // ---------- AI toggle ----------
-  $('#ai-toggle').addEventListener('change', (e) => {
-    $('#ai-sub').textContent = e.target.checked
-      ? 'Calls Claude for the pick'
-      : "Uses the app's own styling rules";
-  });
+  $('#ai-toggle').addEventListener('change', syncAiSubtitles);
 
   // ---------- get outfit ----------
   $('#suggest-btn').addEventListener('click', getOutfit);
@@ -768,6 +873,8 @@
     const btn = $('#suggest-btn');
     const resultWrap = $('#result-wrap');
     const useAi = $('#ai-toggle').checked;
+    const aiConfig = getActiveAiConfig();
+    const providerLabel = getProviderLabel(aiConfig.provider);
     const ctx = {
       weather: selectedWeather,
       temp: $('#temp-input').value.trim(),
@@ -776,21 +883,18 @@
       userProfile: loadUserProfile()
     };
 
-    if (useAi) {
-      const apiKey = loadApiKey();
-      if (!apiKey) {
-        resultWrap.innerHTML = `<div class="status-line err">No API key saved yet — add one in Settings, or turn AI off to use the app's own rules.</div>`;
-        return;
-      }
+    if (useAi && !aiConfig.apiKey) {
+      resultWrap.innerHTML = `<div class="status-line err">No ${providerLabel} API key saved yet — add one in Settings, or turn AI off to use the app's own rules.</div>`;
+      return;
     }
 
     btn.disabled = true;
-    resultWrap.innerHTML = `<div class="status-line"><span class="spinner"></span>${useAi ? 'Consulting the AI stylist…' : 'Applying the styling rules…'}</div>`;
+    resultWrap.innerHTML = `<div class="status-line"><span class="spinner"></span>${useAi ? `Consulting ${providerLabel} stylist…` : 'Applying the styling rules…'}</div>`;
 
     try {
       let parsed;
       if (useAi) {
-        parsed = await requestAiOutfit(wardrobe, ctx, loadApiKey());
+        parsed = await requestAiOutfit(wardrobe, ctx, aiConfig);
       } else {
         const recentIds = getRecentPickIds(ctx);
         parsed = buildRuleBasedOutfit(wardrobe, ctx, recentIds);
@@ -864,7 +968,7 @@
 
     resultWrap.innerHTML = `
       <div class="result-card">
-        <span class="engine-tag">${useAi ? 'AI stylist' : "App's own rules"}</span>
+        <span class="engine-tag">${useAi ? `AI stylist · ${getProviderLabel(parsed.engine_provider || loadAiProvider())}` : "App's own rules"}</span>
         <div class="eyebrow">${selectedWeather} · ${selectedMood}</div>
         <h3>Today's look</h3>
         <span class="persona-tag">${escapeHtml(parsed.persona || 'Curated Style Ensemble')}</span>
@@ -939,10 +1043,8 @@
   // ---------- closet review ----------
   const aiReviewToggle = $('#ai-review-toggle');
   if (aiReviewToggle) {
-    aiReviewToggle.addEventListener('change', (e) => {
-      $('#ai-review-sub').textContent = e.target.checked
-        ? 'Analyzes wardrobe via Claude AI'
-        : 'Uses built-in closet analysis rules';
+    aiReviewToggle.addEventListener('change', () => {
+      syncAiSubtitles();
       renderReview();
     });
   }
@@ -957,20 +1059,19 @@
     }
 
     const useAi = $('#ai-review-toggle') ? $('#ai-review-toggle').checked : false;
-    if (useAi) {
-      const apiKey = loadApiKey();
-      if (!apiKey) {
-        wrap.innerHTML = `<div class="status-line err" style="margin-top:16px;">No API key saved yet — add one in Settings, or turn AI off to use built-in rules.</div>`;
-        return;
-      }
+    const aiConfig = getActiveAiConfig();
+    const providerLabel = getProviderLabel(aiConfig.provider);
+    if (useAi && !aiConfig.apiKey) {
+      wrap.innerHTML = `<div class="status-line err" style="margin-top:16px;">No ${providerLabel} API key saved yet — add one in Settings, or turn AI off to use built-in rules.</div>`;
+      return;
     }
 
-    wrap.innerHTML = `<div class="status-line" style="margin-top:16px;"><span class="spinner"></span>${useAi ? 'Consulting AI for closet review…' : 'Analyzing wardrobe readiness…'}</div>`;
+    wrap.innerHTML = `<div class="status-line" style="margin-top:16px;"><span class="spinner"></span>${useAi ? `Consulting ${providerLabel} AI for closet review…` : 'Analyzing wardrobe readiness…'}</div>`;
 
     try {
       let data;
       if (useAi) {
-        data = await requestAiClosetReview(wardrobe, loadApiKey());
+        data = await requestAiClosetReview(wardrobe, aiConfig);
       } else {
         data = analyzeClosetReadiness(wardrobe);
       }
@@ -987,7 +1088,7 @@
 
     wrap.innerHTML = `
       <div class="result-card">
-        <span class="engine-tag">${useAi ? 'AI Closet Review' : 'Rule-Based Review'}</span>
+        <span class="engine-tag">${useAi ? `AI Closet Review · ${getProviderLabel(data.engine_provider || loadAiProvider())}` : 'Rule-Based Review'}</span>
         <h3>Wardrobe Overview</h3>
         <p style="font-size:13px;line-height:1.6;color:var(--text-on-surface);margin-bottom:16px;">${escapeHtml(data.inventory_summary || '')}</p>
 

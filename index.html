@@ -67,7 +67,7 @@
       <div class="toggle-row">
         <div class="label-block">
           <span class="t-title">Use AI</span>
-          <span class="t-sub" id="ai-sub">Calls Claude for the pick</span>
+          <span class="t-sub" id="ai-sub">Calls Gemini for the pick</span>
         </div>
         <label class="switch">
           <input type="checkbox" id="ai-toggle">
@@ -91,7 +91,7 @@
       <div class="toggle-row" style="margin-bottom:0;">
         <div class="label-block">
           <span class="t-title">Use AI Review</span>
-          <span class="t-sub" id="ai-review-sub">Analyzes wardrobe via Claude AI</span>
+          <span class="t-sub" id="ai-review-sub">Analyzes wardrobe via Gemini AI</span>
         </div>
         <label class="switch">
           <input type="checkbox" id="ai-review-toggle">
@@ -108,17 +108,38 @@
     <h2 class="section-title">Settings</h2>
 
     <div class="settings-note">
-      Your Anthropic API key is stored only in this browser's local storage and is sent only to
-      api.anthropic.com when you request an AI outfit. Because this is a browser app, anyone with
-      access to this device/browser could read the key from storage — fine for personal use, not
-      something to share or publish with your key saved in it.
+      Your API keys are stored only in this browser's local storage and are sent only to the selected
+      provider (<code>generativelanguage.googleapis.com</code> for Gemini or <code>api.anthropic.com</code>
+      for Claude) when you request an AI action. On Gemini's free tier, Google may use submitted prompts
+      and photos to improve its models (Poshak sets <code>store: false</code> to disable Interaction
+      storage). Fine for personal use — don't share or publish this browser profile with saved keys.
     </div>
 
     <div class="card">
-      <label class="field-label">Anthropic API key</label>
-      <input type="text" id="api-key-input" placeholder="sk-ant-...">
-      <button class="btn btn-primary" id="save-key-btn">Save key</button>
-      <div class="status-line" id="key-status"></div>
+      <label class="field-label">AI Provider</label>
+      <div class="chipset" id="ai-provider-chips" style="margin-bottom:12px;">
+        <button type="button" class="chip provider-chip sel" data-provider="gemini">Gemini (Free Tier)</button>
+        <button type="button" class="chip provider-chip" data-provider="anthropic">Claude (Anthropic)</button>
+      </div>
+
+      <div id="gemini-settings-group">
+        <label class="field-label">Gemini API key (Google AI Studio)</label>
+        <input type="password" id="gemini-key-input" placeholder="AIza..." autocomplete="off">
+        <label class="field-label">Gemini Model</label>
+        <select id="gemini-model-select">
+          <option value="gemini-helium">Gemini Helium (Recommended · Free Tier)</option>
+          <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (Fastest · Free Tier)</option>
+        </select>
+        <button class="btn btn-primary" id="save-gemini-key-btn">Save Gemini settings</button>
+        <div class="status-line" id="gemini-key-status"></div>
+      </div>
+
+      <div id="anthropic-settings-group" style="display:none;">
+        <label class="field-label">Anthropic API key</label>
+        <input type="password" id="api-key-input" placeholder="sk-ant-..." autocomplete="off">
+        <button class="btn btn-primary" id="save-key-btn">Save Claude key</button>
+        <div class="status-line" id="key-status"></div>
+      </div>
     </div>
 
     <div class="card" id="profile-card">

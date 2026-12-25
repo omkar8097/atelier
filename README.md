@@ -1,6 +1,6 @@
 # Poshak (पोशाक) — Desi Outfit Stylist PWA
 
-A mobile-installable outfit stylist application. Your closet is stored as CSV text on your device; you choose per-request whether Claude picks the outfit or the app's own built-in styling rules do.
+A mobile-installable outfit stylist application. Your closet is stored as CSV text on your device; you choose per-request whether AI (**Gemini** free tier via Google AI Studio or **Claude** via Anthropic) picks the outfit or the app's own built-in styling rules do.
 
 ## Key Features
 
@@ -18,7 +18,7 @@ A mobile-installable outfit stylist application. Your closet is stored as CSV te
 - 📱 **2-Column Closet Grid & Slide-up Bottom Sheet**: Decluttered closet view with 2-column item grid, header `+ Add piece` button, and floating `+` action button that slides open a smooth bottom sheet for adding or editing pieces.
 - 🎲 **Outfit Variety Engine ("Get another look")**: Tapping "Get my look" / "Get another look" repeatedly produces distinct, high-quality outfits using top-3 shortlisting, `score^3` weighted random selection, and recent-exclusion history per weather/mood/occasion context.
 - 🎨 **Pattern Matching & Color Harmony SOP**: Scores HSL hue relationships (analogous, complementary, neutrals), mood targets, formality fit, and enforces pattern rules (max 1 busy pattern like Striped/Plaid/Floral among main garments).
-- 🤖 **AI Stylist Mode**: Optionally consults Claude (`claude-3-5-sonnet-latest`) using your personal Anthropic API key stored locally in browser storage when internet is connected.
+- 🤖 **AI Stylist Mode (Gemini Free Tier & Claude)**: Choose between **Gemini** (Google AI Studio free-tier API key, `gemini-helium` default or `gemini-3.5-flash-lite`, via the Interactions API `/v1/interactions` with `store: false`) and **Claude** (`claude-3-5-sonnet-latest`) in Settings. Keys are stored locally in browser storage and used only when online.
 - 🔍 **Review Closet Tab (Scenario Readiness & Gap Engine)**: Dedicated Review tab with AI/Rule-based toggle that analyzes total closet inventory, evaluates readiness scores across 5 scenarios (Professional, Casual, Ethnic, Summer, Winter), and recommends missing clothing items with exact matching colors.
 - 🔄 **Disabled Accidental Refresh & Settings Reload**: Pull-to-refresh overscroll and keyboard reload shortcuts (F5 / Ctrl+R) are disabled to prevent accidental state resets; explicit **"Refresh App"** button provided in the Settings tab.
 - 🧠 **100% Offline Photo Intelligence**: Zero-network local image analysis engine (`color-utils.js`) using squared-distance K-Means++ background-ring-excluded color clustering, optimized Sobel gradient pattern detection, aspect ratio & hue heuristics to pre-fill item color, pattern, category chip, title, and description automatically from an uploaded photo.
@@ -57,16 +57,16 @@ node scripts/build-standalone.js
 
 | File | Purpose |
 |---|---|
-| `index.html` | App shell — Poshak header, Closet (with 2-col grid & sheet form), Today, Settings, Theme Switch, Lightbox |
+| `index.html` | App shell — Poshak header, Closet (with 2-col grid & sheet form), Today, Review, Settings (AI provider selector for Gemini/Claude, stylist profile, CSV backup), Theme Switch, Lightbox |
 | `atelier-standalone.html` | **Single-file standalone bundle**: Complete HTML + CSS + JS in 1 file compiled automatically via `scripts/build-standalone.js` |
 | `styles.css` | Design system, role-based CSS tokens, light/dark themes, bottom sheet, FAB, scorecard, and lightbox styling |
 | `color-utils.js` | **100% Offline Photo Intelligence**: Squared-distance K-Means++ dominant color extraction, optimized Sobel pattern detection, normalized ITA° skin tone analysis, boundary silhouette body type analysis |
-| `app.js` | UI wiring, theme engine, 18-category system, bottom sheet controls, lightbox, scorecard, dynamic personal fit match, closet CRUD |
+| `app.js` | UI wiring, theme engine, 18-category system, bottom sheet controls, lightbox, scorecard, dynamic personal fit match, Gemini/Claude provider switching, closet CRUD |
 | `csv-utils.js` | Reads/writes closet as CSV (parsing with standalone CR support, hex sanitization, header normalization, UTF-8 BOM, download) |
-| `outfit-engine.js` | Outfit engines: `buildRuleBasedOutfit()` (shortlisting, formality SOP, personal fit calculations, scorecards), `requestAiOutfit()`, and `requestAiItemFields()` (Claude API with resilient JSON extraction and clear API error reporting) |
+| `outfit-engine.js` | Outfit engines: `buildRuleBasedOutfit()` (shortlisting, formality SOP, personal fit calculations, scorecards), plus multi-provider AI helpers supporting **Gemini** (`generativelanguage.googleapis.com/v1/interactions`) and **Claude** (`api.anthropic.com/v1/messages`) for `requestAiOutfit()`, `requestAiClosetReview()`, `requestAiItemFields()`, and `analyzePersonalProfileAi()` |
 | `scripts/build-standalone.js` | Build automation script to generate `atelier-standalone.html` using whitespace-tolerant regex |
 | `manifest.json` | PWA install metadata (`Poshak — Outfit Stylist`, standalone display mode, maskable icons) |
-| `sw.js` | Service worker — precaches app shell including `logo.png` (`poshak-v19`) with offline fetch fallback for standalone execution |
+| `sw.js` | Service worker — precaches app shell including `logo.png` (`poshak-v22`) with offline fetch fallback and bypasses both Gemini and Anthropic API hosts |
 | `icons/` | App icons (192x192, 512x512, and 54px header logo) for home screen installation and app branding |
 
 ## Data model (one CSV row per item)
