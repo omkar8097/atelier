@@ -1,4 +1,4 @@
-const CACHE_NAME = 'poshak-v22';
+const CACHE_NAME = 'poshak-v23';
 const SHELL_FILES = [
   './',
   './index.html',

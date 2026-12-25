@@ -66,7 +66,7 @@ node scripts/build-standalone.js
 | `outfit-engine.js` | Outfit engines: `buildRuleBasedOutfit()` (shortlisting, formality SOP, personal fit calculations, scorecards), plus multi-provider AI helpers supporting **Gemini** (`generativelanguage.googleapis.com/v1/interactions`) and **Claude** (`api.anthropic.com/v1/messages`) for `requestAiOutfit()`, `requestAiClosetReview()`, `requestAiItemFields()`, and `analyzePersonalProfileAi()` |
 | `scripts/build-standalone.js` | Build automation script to generate `atelier-standalone.html` using whitespace-tolerant regex |
 | `manifest.json` | PWA install metadata (`Poshak — Outfit Stylist`, standalone display mode, maskable icons) |
-| `sw.js` | Service worker — precaches app shell including `logo.png` (`poshak-v22`) with offline fetch fallback and bypasses both Gemini and Anthropic API hosts |
+| `sw.js` | Service worker — precaches app shell including `logo.png` (`poshak-v23`) with offline fetch fallback and bypasses both Gemini and Anthropic API hosts |
 | `icons/` | App icons (192x192, 512x512, and 54px header logo) for home screen installation and app branding |
 
 ## Data model (one CSV row per item)
