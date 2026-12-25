@@ -1,6 +1,6 @@
 // Two ways to get an outfit:
 //   1. buildRuleBasedOutfit()  — deterministic, local, no network, "the app's own preferences"
-//   2. requestAiOutfit()       — calls Claude with the user's own API key
+//   2. requestAiOutfit()       — calls Gemini (Google AI Studio) or Claude with the user's own API key
 //
 // ---------------------------------------------------------------------------
 // UPGRADABILITY NOTES
@@ -76,16 +76,144 @@ function parseJsonFromText(rawText) {
   return JSON.parse(cleaned);
 }
 
-// Clean error extraction from Anthropic API responses
+// Clean error extraction from AI API responses (Gemini or Anthropic)
 async function handleApiError(res) {
   let errMsg = 'API error (' + res.status + ')';
   try {
     const errData = await res.json();
     if (errData && errData.error && errData.error.message) {
       errMsg = errData.error.message;
+    } else if (errData && errData.message) {
+      errMsg = errData.message;
     }
   } catch (_) {}
+  if (res.status === 429) {
+    errMsg = 'Rate limit reached (429). Wait a moment and try again, or switch to rule-based mode. Details: ' + errMsg;
+  }
   throw new Error(errMsg);
+}
+
+// ---------- AI provider helpers (Gemini Interactions API + Anthropic Messages API) ----------
+
+const GEMINI_INTERACTIONS_URL = 'https://generativelanguage.googleapis.com/v1/interactions';
+const GEMINI_DEFAULT_MODEL = 'gemini-helium';
+const ANTHROPIC_MESSAGES_URL = 'https://api.anthropic.com/v1/messages';
+const ANTHROPIC_DEFAULT_MODEL = 'claude-3-5-sonnet-latest';
+
+function normalizeAiConfig(configOrKey) {
+  if (typeof configOrKey === 'string') {
+    return { provider: 'anthropic', apiKey: configOrKey.trim(), model: ANTHROPIC_DEFAULT_MODEL };
+  }
+  const cfg = configOrKey || {};
+  const provider = cfg.provider === 'anthropic' ? 'anthropic' : 'gemini';
+  return {
+    provider,
+    apiKey: String(cfg.apiKey || '').trim(),
+    model: cfg.model || (provider === 'gemini' ? GEMINI_DEFAULT_MODEL : ANTHROPIC_DEFAULT_MODEL)
+  };
+}
+
+function extractGeminiText(data) {
+  if (!data) throw new Error('Empty response from Gemini API');
+  if (typeof data.output_text === 'string' && data.output_text.trim()) {
+    return data.output_text;
+  }
+  const steps = Array.isArray(data.steps) ? data.steps : [];
+  const chunks = [];
+  for (const step of steps) {
+    if (step && step.type === 'model_output' && Array.isArray(step.content)) {
+      for (const item of step.content) {
+        if (item && item.type === 'text' && typeof item.text === 'string') {
+          chunks.push(item.text);
+        }
+      }
+    }
+  }
+  const joined = chunks.join('\n').trim();
+  if (!joined) throw new Error('No text returned by Gemini API');
+  return joined;
+}
+
+async function callGeminiInteraction(prompt, apiKey, opts = {}) {
+  const model = opts.model || GEMINI_DEFAULT_MODEL;
+  let input = prompt;
+  if (opts.imageDataUrl) {
+    const { mediaType, base64 } = parseDataUrl(opts.imageDataUrl);
+    input = [
+      { type: 'image', mime_type: mediaType, data: base64 },
+      { type: 'text', text: prompt }
+    ];
+  }
+
+  const body = {
+    model,
+    input,
+    store: false,
+    generation_config: {
+      thinking_level: opts.thinkingLevel || 'minimal'
+    }
+  };
+
+  const res = await fetch(GEMINI_INTERACTIONS_URL, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-goog-api-key': apiKey
+    },
+    body: JSON.stringify(body)
+  });
+
+  if (!res.ok) {
+    await handleApiError(res);
+  }
+
+  const data = await res.json();
+  return extractGeminiText(data);
+}
+
+async function callAnthropicMessage(prompt, apiKey, opts = {}) {
+  const model = opts.model || ANTHROPIC_DEFAULT_MODEL;
+  let content = prompt;
+  if (opts.imageDataUrl) {
+    const { mediaType, base64 } = parseDataUrl(opts.imageDataUrl);
+    content = [
+      { type: 'image', source: { type: 'base64', media_type: mediaType, data: base64 } },
+      { type: 'text', text: prompt }
+    ];
+  }
+
+  const res = await fetch(ANTHROPIC_MESSAGES_URL, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-api-key': apiKey,
+      'anthropic-version': '2023-06-01',
+      'anthropic-dangerous-direct-browser-access': 'true'
+    },
+    body: JSON.stringify({
+      model,
+      max_tokens: opts.maxTokens || 1200,
+      messages: [{ role: 'user', content }]
+    })
+  });
+
+  if (!res.ok) {
+    await handleApiError(res);
+  }
+
+  const data = await res.json();
+  return (data.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n');
+}
+
+async function callAiProvider(prompt, configOrKey, opts = {}) {
+  const cfg = normalizeAiConfig(configOrKey);
+  if (!cfg.apiKey) {
+    throw new Error(`API key required for ${cfg.provider === 'gemini' ? 'Gemini' : 'Claude'} AI requests`);
+  }
+  const text = cfg.provider === 'gemini'
+    ? await callGeminiInteraction(prompt, cfg.apiKey, { ...opts, model: cfg.model })
+    : await callAnthropicMessage(prompt, cfg.apiKey, { ...opts, model: cfg.model });
+  return { text, provider: cfg.provider, model: cfg.model };
 }
 
 // Base64 Data URL parser and media type normalizer
@@ -616,7 +744,7 @@ function buildRuleBasedOutfit(wardrobe, ctx, recentPickIds = []) {
 
 // ---------- AI-based outfit builder ----------
 
-async function requestAiOutfit(wardrobe, ctx, apiKey) {
+async function requestAiOutfit(wardrobe, ctx, aiConfig) {
   const { weather, temp, mood, occasion, userProfile } = ctx;
   const wardrobeForPrompt = wardrobe.map((i) => ({
     id: String(i.id), name: i.name, description: i.description || undefined,
@@ -624,7 +752,14 @@ async function requestAiOutfit(wardrobe, ctx, apiKey) {
   }));
 
   const profileContext = userProfile
-    ? `, UserProfile={skinTone:"${userProfile.skinTone || ''}", undertone:"${userProfile.undertone || ''}", season:"${userProfile.season || ''}", bodyShape:"${userProfile.bodyShape || ''}", bestColors:${JSON.stringify(userProfile.bestColors || [])}, avoidColors:${JSON.stringify(userProfile.avoidColors || [])}}`
+    ? `, UserProfile=${JSON.stringify({
+        skinTone: userProfile.skinTone || '',
+        undertone: userProfile.undertone || '',
+        season: userProfile.season || '',
+        bodyShape: userProfile.bodyShape || '',
+        bestColors: userProfile.bestColors || [],
+        avoidColors: userProfile.avoidColors || []
+      })}`
     : '';
 
   const prompt = `You are an expert stylist for Poshak (attire & outfit stylist).
@@ -665,30 +800,12 @@ Return ONLY valid JSON matching this exact structure:
   "personal_fit_text": "Specific fit notes for user's skin tone and body shape..."
 }`;
 
-  const res = await fetch('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-api-key': apiKey,
-      'anthropic-version': '2023-06-01',
-      'anthropic-dangerous-direct-browser-access': 'true'
-    },
-    body: JSON.stringify({
-      model: 'claude-3-5-sonnet-latest',
-      max_tokens: 1200,
-      messages: [{ role: 'user', content: prompt }]
-    })
-  });
-
-  if (!res.ok) {
-    await handleApiError(res);
-  }
-
-  const data = await res.json();
-  const text = (data.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n');
+  const { text, provider, model } = await callAiProvider(prompt, aiConfig, { maxTokens: 1200 });
   const parsed = parseJsonFromText(text);
   parsed.engine_version = ENGINE_VERSION;
   parsed.engine_source = 'ai';
+  parsed.engine_provider = provider;
+  parsed.engine_model = model;
   return parsed;
 }
 
@@ -821,7 +938,7 @@ function analyzeClosetReadiness(wardrobe) {
   };
 }
 
-async function requestAiClosetReview(wardrobe, apiKey) {
+async function requestAiClosetReview(wardrobe, aiConfig) {
   const wardrobeForPrompt = wardrobe.map((i) => ({
     id: String(i.id), name: i.name, description: i.description || undefined,
     category: i.category || i.cat, pattern: i.pattern, size: i.size || undefined, hex: i.hex
@@ -853,37 +970,16 @@ Return ONLY valid JSON matching this exact structure:
   ]
 }`;
 
-  const res = await fetch('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-api-key': apiKey,
-      'anthropic-version': '2023-06-01',
-      'anthropic-dangerous-direct-browser-access': 'true'
-    },
-    body: JSON.stringify({
-      model: 'claude-3-5-sonnet-latest',
-      max_tokens: 1500,
-      messages: [{ role: 'user', content: prompt }]
-    })
-  });
-
-  if (!res.ok) {
-    await handleApiError(res);
-  }
-
-  const data = await res.json();
-  const text = (data.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n');
+  const { text, provider, model } = await callAiProvider(prompt, aiConfig, { maxTokens: 1500 });
   const parsed = parseJsonFromText(text);
   parsed.engine_version = ENGINE_VERSION;
   parsed.engine_source = 'ai';
+  parsed.engine_provider = provider;
+  parsed.engine_model = model;
   return parsed;
 }
 
-async function requestAiItemFields(photoDataUrl, apiKey) {
-  if (!apiKey) throw new Error('API key required for AI item parsing');
-  const { mediaType, base64 } = parseDataUrl(photoDataUrl);
-
+async function requestAiItemFields(photoDataUrl, aiConfig) {
   const categoryList = [
     'Casual Shirt', 'Formal Shirt', 'T-Shirt / Polo', 'Kurta',
     'Formal Trousers', 'Chinos', 'Jeans', 'Shorts', 'Pyjamas / Trackpants',
@@ -906,40 +1002,11 @@ Return ONLY valid JSON with these exact keys:
   "confidence": "high | medium | low"
 }`;
 
-  const res = await fetch('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-api-key': apiKey,
-      'anthropic-version': '2023-06-01',
-      'anthropic-dangerous-direct-browser-access': 'true'
-    },
-    body: JSON.stringify({
-      model: 'claude-3-5-sonnet-latest',
-      max_tokens: 500,
-      messages: [{
-        role: 'user',
-        content: [
-          { type: 'image', source: { type: 'base64', media_type: mediaType, data: base64 } },
-          { type: 'text', text: prompt }
-        ]
-      }]
-    })
-  });
-
-  if (!res.ok) {
-    await handleApiError(res);
-  }
-
-  const data = await res.json();
-  const text = (data.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n');
+  const { text } = await callAiProvider(prompt, aiConfig, { imageDataUrl: photoDataUrl, maxTokens: 500 });
   return parseJsonFromText(text);
 }
 
-async function analyzePersonalProfileAi(photoDataUrl, apiKey) {
-  if (!apiKey) throw new Error('API key required for AI personal profile analysis');
-  const { mediaType, base64 } = parseDataUrl(photoDataUrl);
-
+async function analyzePersonalProfileAi(photoDataUrl, aiConfig) {
   const prompt = `You are a professional image consultant & personal stylist.
 Analyze the person in this photo for fashion styling.
 Return ONLY valid JSON:
@@ -954,32 +1021,7 @@ Return ONLY valid JSON:
   "styling_advice": "1-2 sentence tailoring advice for this body shape and skin tone"
 }`;
 
-  const res = await fetch('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-api-key': apiKey,
-      'anthropic-version': '2023-06-01',
-      'anthropic-dangerous-direct-browser-access': 'true'
-    },
-    body: JSON.stringify({
-      model: 'claude-3-5-sonnet-latest',
-      max_tokens: 600,
-      messages: [{
-        role: 'user',
-        content: [
-          { type: 'image', source: { type: 'base64', media_type: mediaType, data: base64 } },
-          { type: 'text', text: prompt }
-        ]
-      }]
-    })
-  });
-
-  if (!res.ok) {
-    await handleApiError(res);
-  }
-  const data = await res.json();
-  const text = (data.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n');
+  const { text } = await callAiProvider(prompt, aiConfig, { imageDataUrl: photoDataUrl, maxTokens: 600 });
   return parseJsonFromText(text);
 }
 
@@ -987,6 +1029,7 @@ Return ONLY valid JSON:
 const PoshakOutfitEngine = {
   version: ENGINE_VERSION,
   config: ENGINE_CONFIG,
+  geminiDefaultModel: GEMINI_DEFAULT_MODEL,
   registerMoodProfile,
   registerWeatherCondition,
   registerCategoryRole,

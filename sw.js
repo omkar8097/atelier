@@ -1,4 +1,4 @@
-const CACHE_NAME = 'poshak-v21';
+const CACHE_NAME = 'poshak-v23';
 const SHELL_FILES = [
   './',
   './index.html',
@@ -30,7 +30,10 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
-  if (event.request.url.includes('api.anthropic.com')) return;
+  if (
+    event.request.url.includes('api.anthropic.com') ||
+    event.request.url.includes('generativelanguage.googleapis.com')
+  ) return;
 
   event.respondWith(
     fetch(event.request)
